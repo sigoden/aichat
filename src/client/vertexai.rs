@@ -215,11 +215,8 @@ pub async fn gemini_chat_completions_streaming(
                             handler.text("\n\n")?;
                         }
                         handler.text(text)?;
-                    } else if let (Some(name), Some(args)) = (
-                        part["functionCall"]["name"].as_str(),
-                        part["functionCall"]["args"].as_object(),
-                    ) {
-                        handler.tool_call(ToolCall::new(name.to_string(), json!(args), None))?;
+                    } else if let Some(call) = gemini_tool_call(part) {
+                        handler.tool_call(call)?;
                     }
                 }
             } else if let Some("SAFETY") = data["promptFeedback"]["blockReason"]
@@ -268,6 +265,14 @@ struct EmbeddingsResBodyPredictionEmbeddings {
     values: Vec<f32>,
 }
 
+fn gemini_tool_call(part: &Value) -> Option<ToolCall> {
+    let name = part["functionCall"]["name"].as_str()?;
+    let args = part["functionCall"]["args"].as_object()?;
+    let mut call = ToolCall::new(name.to_string(), json!(args), None);
+    call.gemini_thought_signature = part["thoughtSignature"].as_str().map(str::to_owned);
+    Some(call)
+}
+
 fn gemini_extract_chat_completions_text(data: &Value) -> Result<ChatCompletionsOutput> {
     let mut text_parts = vec![];
     let mut tool_calls = vec![];
@@ -276,11 +281,8 @@ fn gemini_extract_chat_completions_text(data: &Value) -> Result<ChatCompletionsO
             if let Some(text) = part["text"].as_str() {
                 text_parts.push(text);
             }
-            if let (Some(name), Some(args)) = (
-                part["functionCall"]["name"].as_str(),
-                part["functionCall"]["args"].as_object(),
-            ) {
-                tool_calls.push(ToolCall::new(name.to_string(), json!(args), None));
+            if let Some(call) = gemini_tool_call(part) {
+                tool_calls.push(call);
             }
         }
     }
@@ -353,12 +355,16 @@ pub fn gemini_build_chat_completions_body(
                     },
                     MessageContent::ToolCalls(MessageContentToolCalls { tool_results, .. }) => {
                         let model_parts: Vec<Value> = tool_results.iter().map(|tool_result| {
-                            json!({
+                            let mut part = json!({
                                 "functionCall": {
                                     "name": tool_result.call.name,
                                     "args": tool_result.call.arguments,
                                 }
-                            })
+                            });
+                            if let Some(signature) = &tool_result.call.gemini_thought_signature {
+                                part["thoughtSignature"] = json!(signature);
+                            }
+                            part
                         }).collect();
                         let function_parts: Vec<Value> = tool_results.into_iter().map(|tool_result| {
                             json!({
@@ -533,5 +539,48 @@ fn strip_model_version(name: &str) -> &str {
     match name.split_once('@') {
         Some((v, _)) => v,
         None => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::function::ToolResult;
+
+    #[test]
+    fn preserves_gemini_thought_signature_in_tool_history() {
+        let first = json!({
+            "functionCall": {"name": "weather", "args": {"city": "Oslo"}},
+            "thoughtSignature": "c2lnbmF0dXJl",
+        });
+        let second = json!({
+            "functionCall": {"name": "time", "args": {"city": "Oslo"}},
+        });
+        let response = json!({
+            "candidates": [{"content": {"parts": [first.clone(), second.clone()]}}],
+        });
+        let output = gemini_extract_chat_completions_text(&response).unwrap();
+        let tool_results = output
+            .tool_calls
+            .into_iter()
+            .map(|call| ToolResult::new(call, json!("fixture")))
+            .collect();
+        let data = ChatCompletionsData {
+            messages: vec![Message::new(
+                MessageRole::Assistant,
+                MessageContent::ToolCalls(MessageContentToolCalls::new(tool_results, output.text)),
+            )],
+            temperature: None,
+            top_p: None,
+            functions: None,
+            stream: false,
+        };
+
+        let request = gemini_build_chat_completions_body(data, &Model::default()).unwrap();
+        assert_eq!(request["contents"][0]["parts"], json!([first, second]));
+        assert_eq!(
+            request["contents"][1]["parts"][0]["functionResponse"]["name"],
+            "weather",
+        );
     }
 }
