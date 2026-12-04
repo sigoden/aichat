@@ -289,6 +289,22 @@ clients:
     api_base: https://openrouter.ai/api/v1
     api_key: xxx
 
+  # See https://api.topxai.xyz/docs/api-reference
+  - type: openai-compatible
+    name: topxai
+    api_base: https://api.topxai.xyz/v1
+    api_key: xxx
+    models:
+      - name: topx-arc
+        supports_vision: true
+        supports_function_calling: true
+      - name: topx-orb
+        supports_vision: true
+        supports_function_calling: true
+      - name: topx-pip
+        supports_vision: true
+        supports_function_calling: true
+
   # See https://github.com/marketplace/models
   - type: openai-compatible
     name: github
