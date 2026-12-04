@@ -295,10 +295,13 @@ clients:
     api_base: https://api.topxai.xyz/v1
     api_key: xxx
     models:
-      - name: gpt-6.2-sol
+      - name: topx-arc
         supports_vision: true
         supports_function_calling: true
-      - name: gpt-6.2-astra
+      - name: topx-orb
+        supports_vision: true
+        supports_function_calling: true
+      - name: topx-pip
         supports_vision: true
         supports_function_calling: true
 
