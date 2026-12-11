@@ -300,6 +300,11 @@ clients:
     name: deepinfra
     api_base: https://api.deepinfra.com/v1/openai
     api_key: xxx
+  # See https://vuto.ai/developers
+  - type: openai-compatible
+    name: vuto
+    api_base: https://vuto.ai/v2
+    api_key: xxx
 
 
   # ----- RAG dedicated -----

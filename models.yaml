@@ -1131,6 +1131,19 @@
       output_price: 1.68
 
 # Links:
+#  - https://vuto.ai
+#  - https://vuto.ai/developers
+- provider: vuto
+  models:
+    - name: vuto-2
+      max_input_tokens: 524288
+      max_output_tokens: 16384
+      input_price: 1
+      output_price: 4
+      supports_vision: true
+      supports_function_calling: true
+
+# Links:
 #  - https://open.bigmodel.cn/pricing
 #  - https://open.bigmodel.cn/dev/api#glm-4
 - provider: zhipuai
