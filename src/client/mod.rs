@@ -33,12 +33,13 @@ register_client!(
     (bedrock, "bedrock", BedrockConfig, BedrockClient),
 );
 
-pub const OPENAI_COMPATIBLE_PROVIDERS: [(&str, &str); 18] = [
+pub const OPENAI_COMPATIBLE_PROVIDERS: [(&str, &str); 19] = [
     ("ai21", "https://api.ai21.com/studio/v1"),
     (
         "cloudflare",
         "https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1",
     ),
+    ("cheaper_inference", "https://api.cheaperinference.com/v1"),
     ("deepinfra", "https://api.deepinfra.com/v1/openai"),
     ("deepseek", "https://api.deepseek.com"),
     ("ernie", "https://qianfan.baidubce.com/v2"),

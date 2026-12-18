@@ -1208,6 +1208,23 @@
       supports_function_calling: true
 
 # Links:
+#  - https://www.cheaperinference.com/docs
+#  - https://api.cheaperinference.com/public/models
+# Quotes can vary with routing and context. Leave the optional fixed prices unset.
+- provider: cheaper_inference
+  models:
+    - name: gpt-5.4-mini
+      max_input_tokens: 272000
+      max_output_tokens: 128000
+      supports_vision: true
+      supports_function_calling: true
+    - name: gpt-5.4
+      max_input_tokens: 872000
+      max_output_tokens: 128000
+      supports_vision: true
+      supports_function_calling: true
+
+# Links:
 #  - https://openrouter.ai/models
 #  - https://openrouter.ai/docs/api-reference/chat-completion
 - provider: openrouter

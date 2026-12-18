@@ -283,6 +283,13 @@ clients:
     api_base: https://api.minimax.chat/v1
     api_key: xxx
 
+  # See https://www.cheaperinference.com/docs
+  # Set CHEAPER_INFERENCE_API_KEY in the environment.
+  # Example: aichat -m cheaper_inference:gpt-5.4-mini
+  - type: openai-compatible
+    name: cheaper_inference
+    api_base: https://api.cheaperinference.com/v1
+
   # See https://openrouter.ai/docs#quick-start
   - type: openai-compatible
     name: openrouter
