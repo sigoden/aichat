@@ -434,6 +434,18 @@
       output_price: 8
 
 # Links:
+#  - https://docs.greenpt.ai/model-cards
+#  - https://api.greenpt.ai/v1/pricing
+- provider: greenpt
+  models:
+    - name: deepseek-v4.1-flash-1214
+      max_input_tokens: 1000000
+      supports_function_calling: true
+    - name: glm-5.4
+      max_input_tokens: 1000000
+      supports_function_calling: true
+
+# Links:
 #  - https://console.groq.com/docs/models
 #  - https://console.groq.com/docs/api-reference#chat
 - provider: groq
