@@ -190,6 +190,12 @@ clients:
     api_base: https://api.perplexity.ai
     api_key: xxx
 
+  # See https://docs.greenpt.ai/get-started
+  - type: openai-compatible
+    name: greenpt
+    api_base: https://api.greenpt.ai/v1
+    api_key: xxx
+
   # See https://console.groq.com/docs/quickstart
   - type: openai-compatible
     name: groq
