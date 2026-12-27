@@ -674,3 +674,49 @@ fn prompt_input_string(
     let text = text.prompt()?;
     Ok(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_models_yaml_parses() {
+        let models = serde_yaml::from_str::<Vec<ProviderModels>>(MODELS_YAML)
+            .expect("embedded models.yaml must parse");
+        assert!(!models.is_empty());
+        for pm in &models {
+            assert!(
+                !pm.models.is_empty(),
+                "provider {} has no models",
+                pm.provider
+            );
+        }
+    }
+
+    #[test]
+    fn test_models_yaml_has_no_duplicate_entries() {
+        let models = serde_yaml::from_str::<Vec<ProviderModels>>(MODELS_YAML)
+            .expect("embedded models.yaml must parse");
+        let mut providers = std::collections::HashSet::new();
+        for pm in &models {
+            assert!(
+                providers.insert(&pm.provider),
+                "duplicate provider {}",
+                pm.provider
+            );
+            // The catalog lists some models under multiple types (e.g.
+            // jina-colbert-v2 as embedding and reranker), so the dedup key
+            // is the (name, type) pair.
+            let mut names = std::collections::HashSet::new();
+            for m in &pm.models {
+                assert!(
+                    names.insert((&m.name, &m.model_type)),
+                    "duplicate model {} (type {}) under {}",
+                    m.name,
+                    m.model_type,
+                    pm.provider
+                );
+            }
+        }
+    }
+}
