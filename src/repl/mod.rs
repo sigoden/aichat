@@ -812,9 +812,9 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
             word.to_string()
         }
     };
-    let chars: Vec<char> = line.chars().collect();
+    let mut chars = line.char_indices().peekable();
 
-    for (i, char) in chars.iter().cloned().enumerate() {
+    while let Some((byte_idx, char)) = chars.next() {
         match unbalance {
             Some(ub_char) if ub_char == char => {
                 word.push(char);
@@ -825,7 +825,7 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
             }
             None => match char {
                 ' ' | '\t' | '\r' | '\n' => {
-                    if char == '\r' && chars.get(i + 1) == Some(&'\n') {
+                    if char == '\r' && matches!(chars.peek(), Some(&(_, '\n'))) {
                         continue;
                     }
                     if let Some('\\') = prev_char.filter(|_| !is_win) {
@@ -833,7 +833,7 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
                     } else if !word.is_empty() {
                         if word == "--" {
                             word.clear();
-                            text_starts_at = Some(i + 1);
+                            text_starts_at = Some(byte_idx + char.len_utf8());
                             break;
                         }
                         words.push(unquote_word(&word));
@@ -944,5 +944,22 @@ mod tests {
             split_args_text(r#".\file.txt C:\dir\file.txt"#, true),
             (vec![".\\file.txt".into(), "C:\\dir\\file.txt".into()], "")
         );
+        assert_eq!(
+            split_args_text("한글.txt -- hello", false),
+            (vec!["한글.txt".into()], "hello")
+        );
+        assert_eq!(
+            split_args_text("가나다.txt --\r\n안녕", false),
+            (vec!["가나다.txt".into()], "안녕")
+        );
+        assert_eq!(
+            split_args_text("한 -- hi", false),
+            (vec!["한".into()], "hi")
+        );
+        assert_eq!(
+            split_args_text("한글 -- ", false),
+            (vec!["한글".into()], "")
+        );
+        assert_eq!(split_args_text("한글 --", false), (vec!["한글".into()], ""));
     }
 }
