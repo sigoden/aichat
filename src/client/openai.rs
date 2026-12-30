@@ -68,7 +68,7 @@ fn prepare_embeddings(self_: &OpenAIClient, data: &EmbeddingsData) -> Result<Req
         .get_api_base()
         .unwrap_or_else(|_| API_BASE.to_string());
 
-    let url = format!("{api_base}/embeddings");
+    let url = format!("{}/embeddings", api_base.trim_end_matches('/'));
 
     let body = openai_build_embeddings_body(data, &self_.model);
 
@@ -404,5 +404,29 @@ fn normalize_function_id(value: &str) -> Option<String> {
         None
     } else {
         Some(value.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use parking_lot::RwLock;
+    use std::sync::Arc;
+
+    #[test]
+    fn test_prepare_embeddings_trims_trailing_slash_in_api_base() {
+        let client = OpenAIClient {
+            global_config: Arc::new(RwLock::new(Config::default())),
+            config: OpenAIConfig {
+                api_key: Some("test-key".into()),
+                api_base: Some("https://example.com/v1/".into()),
+                ..Default::default()
+            },
+            model: Model::new("openai", "text-embedding-3-small"),
+        };
+        let data = EmbeddingsData::new(vec!["hello".into()], false);
+        let req = prepare_embeddings(&client, &data).unwrap();
+        assert_eq!(req.url, "https://example.com/v1/embeddings");
     }
 }

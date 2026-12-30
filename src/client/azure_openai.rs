@@ -49,7 +49,7 @@ fn prepare_chat_completions(
 
     let url = format!(
         "{}/openai/deployments/{}/chat/completions?api-version=2024-12-01-preview",
-        &api_base,
+        api_base.trim_end_matches('/'),
         self_.model.real_name()
     );
 
@@ -68,7 +68,7 @@ fn prepare_embeddings(self_: &AzureOpenAIClient, data: &EmbeddingsData) -> Resul
 
     let url = format!(
         "{}/openai/deployments/{}/embeddings?api-version=2024-10-21",
-        &api_base,
+        api_base.trim_end_matches('/'),
         self_.model.real_name()
     );
 
@@ -79,4 +79,55 @@ fn prepare_embeddings(self_: &AzureOpenAIClient, data: &EmbeddingsData) -> Resul
     request_data.header("api-key", api_key);
 
     Ok(request_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use parking_lot::RwLock;
+    use std::sync::Arc;
+
+    fn make_client(api_base: &str, model: &str) -> AzureOpenAIClient {
+        AzureOpenAIClient {
+            global_config: Arc::new(RwLock::new(Config::default())),
+            config: AzureOpenAIConfig {
+                name: None,
+                api_base: Some(api_base.into()),
+                api_key: Some("test-key".into()),
+                models: vec![],
+                patch: None,
+                extra: None,
+            },
+            model: Model::new("azure-openai", model),
+        }
+    }
+
+    #[test]
+    fn test_azure_openai_trims_trailing_slash_in_api_base() {
+        let chat_client = make_client("https://my-resource.openai.azure.com/", "gpt-4o");
+        let chat_data = ChatCompletionsData {
+            messages: vec![],
+            temperature: None,
+            top_p: None,
+            functions: None,
+            stream: false,
+        };
+        let chat_req = prepare_chat_completions(&chat_client, chat_data).unwrap();
+        assert_eq!(
+            chat_req.url,
+            "https://my-resource.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-12-01-preview"
+        );
+
+        let emb_client = make_client(
+            "https://my-resource.openai.azure.com///",
+            "text-embedding-3-small",
+        );
+        let emb_data = EmbeddingsData::new(vec!["hello".into()], false);
+        let emb_req = prepare_embeddings(&emb_client, &emb_data).unwrap();
+        assert_eq!(
+            emb_req.url,
+            "https://my-resource.openai.azure.com/openai/deployments/text-embedding-3-small/embeddings?api-version=2024-10-21"
+        );
+    }
 }
