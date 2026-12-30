@@ -72,81 +72,107 @@ pub async fn claude_chat_completions(
     claude_extract_chat_completions(&data)
 }
 
+#[derive(Default)]
+struct ClaudeStreamState {
+    function_name: String,
+    function_arguments: String,
+    function_id: String,
+    reasoning_state: u8,
+}
+
+fn handle_claude_event(
+    data: &Value,
+    handler: &mut SseHandler,
+    state: &mut ClaudeStreamState,
+) -> Result<()> {
+    if let Some(typ) = data["type"].as_str() {
+        match typ {
+            "content_block_start" => {
+                if let (Some("tool_use"), Some(name), Some(id)) = (
+                    data["content_block"]["type"].as_str(),
+                    data["content_block"]["name"].as_str(),
+                    data["content_block"]["id"].as_str(),
+                ) {
+                    if !state.function_name.is_empty() {
+                        let arguments: Value = if state.function_arguments.is_empty() {
+                            json!({})
+                        } else {
+                            state.function_arguments.parse().with_context(|| {
+                                format!(
+                                    "Tool call '{}' have non-JSON arguments '{}'",
+                                    state.function_name, state.function_arguments
+                                )
+                            })?
+                        };
+                        handler.tool_call(ToolCall::new(
+                            state.function_name.clone(),
+                            arguments,
+                            Some(state.function_id.clone()),
+                        ))?;
+                    }
+                    state.function_name = name.into();
+                    state.function_arguments.clear();
+                    state.function_id = id.into();
+                }
+            }
+            "content_block_delta" => {
+                if let Some(text) = data["delta"]["text"].as_str() {
+                    handler.text(text)?;
+                } else if let Some(text) = data["delta"]["thinking"].as_str() {
+                    if state.reasoning_state == 0 {
+                        handler.text("<think>\n")?;
+                        state.reasoning_state = 1;
+                    }
+                    handler.text(text)?;
+                } else if let (true, Some(partial_json)) = (
+                    !state.function_name.is_empty(),
+                    data["delta"]["partial_json"].as_str(),
+                ) {
+                    state.function_arguments.push_str(partial_json);
+                }
+            }
+            "content_block_stop" => {
+                if state.reasoning_state == 1 {
+                    handler.text("\n</think>\n\n")?;
+                    state.reasoning_state = 0;
+                }
+                if !state.function_name.is_empty() {
+                    let arguments: Value = if state.function_arguments.is_empty() {
+                        json!({})
+                    } else {
+                        state.function_arguments.parse().with_context(|| {
+                            format!(
+                                "Tool call '{}' have non-JSON arguments '{}'",
+                                state.function_name, state.function_arguments
+                            )
+                        })?
+                    };
+                    handler.tool_call(ToolCall::new(
+                        state.function_name.clone(),
+                        arguments,
+                        Some(state.function_id.clone()),
+                    ))?;
+                    state.function_name.clear();
+                    state.function_arguments.clear();
+                    state.function_id.clear();
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub async fn claude_chat_completions_streaming(
     builder: RequestBuilder,
     handler: &mut SseHandler,
     _model: &Model,
 ) -> Result<()> {
-    let mut function_name = String::new();
-    let mut function_arguments = String::new();
-    let mut function_id = String::new();
-    let mut reasoning_state = 0;
+    let mut state = ClaudeStreamState::default();
     let handle = |message: SseMmessage| -> Result<bool> {
         let data: Value = serde_json::from_str(&message.data)?;
         debug!("stream-data: {data}");
-        if let Some(typ) = data["type"].as_str() {
-            match typ {
-                "content_block_start" => {
-                    if let (Some("tool_use"), Some(name), Some(id)) = (
-                        data["content_block"]["type"].as_str(),
-                        data["content_block"]["name"].as_str(),
-                        data["content_block"]["id"].as_str(),
-                    ) {
-                        if !function_name.is_empty() {
-                            let arguments: Value =
-                                function_arguments.parse().with_context(|| {
-                                    format!("Tool call '{function_name}' have non-JSON arguments '{function_arguments}'")
-                                })?;
-                            handler.tool_call(ToolCall::new(
-                                function_name.clone(),
-                                arguments,
-                                Some(function_id.clone()),
-                            ))?;
-                        }
-                        function_name = name.into();
-                        function_arguments.clear();
-                        function_id = id.into();
-                    }
-                }
-                "content_block_delta" => {
-                    if let Some(text) = data["delta"]["text"].as_str() {
-                        handler.text(text)?;
-                    } else if let Some(text) = data["delta"]["thinking"].as_str() {
-                        if reasoning_state == 0 {
-                            handler.text("<think>\n")?;
-                            reasoning_state = 1;
-                        }
-                        handler.text(text)?;
-                    } else if let (true, Some(partial_json)) = (
-                        !function_name.is_empty(),
-                        data["delta"]["partial_json"].as_str(),
-                    ) {
-                        function_arguments.push_str(partial_json);
-                    }
-                }
-                "content_block_stop" => {
-                    if reasoning_state == 1 {
-                        handler.text("\n</think>\n\n")?;
-                        reasoning_state = 0;
-                    }
-                    if !function_name.is_empty() {
-                        let arguments: Value = if function_arguments.is_empty() {
-                            json!({})
-                        } else {
-                            function_arguments.parse().with_context(|| {
-                                format!("Tool call '{function_name}' have non-JSON arguments '{function_arguments}'")
-                            })?
-                        };
-                        handler.tool_call(ToolCall::new(
-                            function_name.clone(),
-                            arguments,
-                            Some(function_id.clone()),
-                        ))?;
-                    }
-                }
-                _ => {}
-            }
-        }
+        handle_claude_event(&data, handler, &mut state)?;
         Ok(false)
     };
 
@@ -350,4 +376,58 @@ pub fn claude_extract_chat_completions(data: &Value) -> Result<ChatCompletionsOu
         output_tokens: data["usage"]["output_tokens"].as_u64(),
     };
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::create_abort_signal;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    #[test]
+    fn test_claude_streaming_tool_calls_not_duplicated() {
+        let (tx, _rx) = unbounded_channel();
+        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut state = ClaudeStreamState::default();
+
+        let events = [
+            json!({
+                "type": "content_block_start",
+                "content_block": { "type": "tool_use", "id": "call_1", "name": "get_weather" }
+            }),
+            json!({
+                "type": "content_block_delta",
+                "delta": { "partial_json": "{\"city\":\"Seoul\"}" }
+            }),
+            json!({ "type": "content_block_stop" }),
+            json!({
+                "type": "content_block_start",
+                "content_block": { "type": "tool_use", "id": "call_2", "name": "get_time" }
+            }),
+            json!({ "type": "content_block_stop" }),
+            json!({
+                "type": "content_block_start",
+                "content_block": { "type": "text", "text": "" }
+            }),
+            json!({
+                "type": "content_block_delta",
+                "delta": { "text": "done" }
+            }),
+            json!({ "type": "content_block_stop" }),
+        ];
+
+        for event in &events {
+            handle_claude_event(event, &mut handler, &mut state).unwrap();
+        }
+
+        let (text, calls) = handler.take();
+        assert_eq!(text, "done");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].name, "get_weather");
+        assert_eq!(calls[0].arguments, json!({ "city": "Seoul" }));
+        assert_eq!(calls[0].id.as_deref(), Some("call_1"));
+        assert_eq!(calls[1].name, "get_time");
+        assert_eq!(calls[1].arguments, json!({}));
+        assert_eq!(calls[1].id.as_deref(), Some("call_2"));
+    }
 }

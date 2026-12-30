@@ -189,6 +189,93 @@ async fn chat_completions(builder: RequestBuilder) -> Result<ChatCompletionsOutp
     extract_chat_completions(&data)
 }
 
+#[derive(Default)]
+struct BedrockStreamState {
+    function_name: String,
+    function_arguments: String,
+    function_id: String,
+    reasoning_state: u8,
+}
+
+fn handle_bedrock_event(
+    smithy_type: &str,
+    data: &Value,
+    handler: &mut SseHandler,
+    state: &mut BedrockStreamState,
+) -> Result<()> {
+    match smithy_type {
+        "contentBlockStart" => {
+            if let Some(tool_use) = data["start"]["toolUse"].as_object() {
+                if let (Some(id), Some(name)) = (
+                    json_str_from_map(tool_use, "toolUseId"),
+                    json_str_from_map(tool_use, "name"),
+                ) {
+                    if !state.function_name.is_empty() {
+                        if state.function_arguments.is_empty() {
+                            state.function_arguments = String::from("{}");
+                        }
+                        let arguments: Value =
+                            state.function_arguments.parse().with_context(|| {
+                                format!(
+                                    "Tool call '{}' have non-JSON arguments '{}'",
+                                    state.function_name, state.function_arguments
+                                )
+                            })?;
+                        handler.tool_call(ToolCall::new(
+                            state.function_name.clone(),
+                            arguments,
+                            Some(state.function_id.clone()),
+                        ))?;
+                    }
+                    state.function_arguments.clear();
+                    state.function_name = name.into();
+                    state.function_id = id.into();
+                }
+            }
+        }
+        "contentBlockDelta" => {
+            if let Some(text) = data["delta"]["text"].as_str() {
+                handler.text(text)?;
+            } else if let Some(text) = data["delta"]["reasoningContent"]["text"].as_str() {
+                if state.reasoning_state == 0 {
+                    handler.text("<think>\n")?;
+                    state.reasoning_state = 1;
+                }
+                handler.text(text)?;
+            } else if let Some(input) = data["delta"]["toolUse"]["input"].as_str() {
+                state.function_arguments.push_str(input);
+            }
+        }
+        "contentBlockStop" => {
+            if state.reasoning_state == 1 {
+                handler.text("\n</think>\n\n")?;
+                state.reasoning_state = 0;
+            }
+            if !state.function_name.is_empty() {
+                if state.function_arguments.is_empty() {
+                    state.function_arguments = String::from("{}");
+                }
+                let arguments: Value = state.function_arguments.parse().with_context(|| {
+                    format!(
+                        "Tool call '{}' have non-JSON arguments '{}'",
+                        state.function_name, state.function_arguments
+                    )
+                })?;
+                handler.tool_call(ToolCall::new(
+                    state.function_name.clone(),
+                    arguments,
+                    Some(state.function_id.clone()),
+                ))?;
+                state.function_name.clear();
+                state.function_arguments.clear();
+                state.function_id.clear();
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 async fn chat_completions_streaming(
     builder: RequestBuilder,
     handler: &mut SseHandler,
@@ -201,10 +288,7 @@ async fn chat_completions_streaming(
         bail!("Invalid response data: {data}");
     }
 
-    let mut function_name = String::new();
-    let mut function_arguments = String::new();
-    let mut function_id = String::new();
-    let mut reasoning_state = 0;
+    let mut state = BedrockStreamState::default();
 
     let mut stream = res.bytes_stream();
     let mut buffer = BytesMut::new();
@@ -220,69 +304,7 @@ async fn chat_completions_streaming(
                 ("event", _) => {
                     let data: Value = serde_json::from_slice(message.payload())?;
                     debug!("stream-data: {smithy_type} {data}");
-                    match smithy_type {
-                        "contentBlockStart" => {
-                            if let Some(tool_use) = data["start"]["toolUse"].as_object() {
-                                if let (Some(id), Some(name)) = (
-                                    json_str_from_map(tool_use, "toolUseId"),
-                                    json_str_from_map(tool_use, "name"),
-                                ) {
-                                    if !function_name.is_empty() {
-                                        if function_arguments.is_empty() {
-                                            function_arguments = String::from("{}");
-                                        }
-                                        let arguments: Value =
-                                        function_arguments.parse().with_context(|| {
-                                            format!("Tool call '{function_name}' have non-JSON arguments '{function_arguments}'")
-                                        })?;
-                                        handler.tool_call(ToolCall::new(
-                                            function_name.clone(),
-                                            arguments,
-                                            Some(function_id.clone()),
-                                        ))?;
-                                    }
-                                    function_arguments.clear();
-                                    function_name = name.into();
-                                    function_id = id.into();
-                                }
-                            }
-                        }
-                        "contentBlockDelta" => {
-                            if let Some(text) = data["delta"]["text"].as_str() {
-                                handler.text(text)?;
-                            } else if let Some(text) =
-                                data["delta"]["reasoningContent"]["text"].as_str()
-                            {
-                                if reasoning_state == 0 {
-                                    handler.text("<think>\n")?;
-                                    reasoning_state = 1;
-                                }
-                                handler.text(text)?;
-                            } else if let Some(input) = data["delta"]["toolUse"]["input"].as_str() {
-                                function_arguments.push_str(input);
-                            }
-                        }
-                        "contentBlockStop" => {
-                            if reasoning_state == 1 {
-                                handler.text("\n</think>\n\n")?;
-                                reasoning_state = 0;
-                            }
-                            if !function_name.is_empty() {
-                                if function_arguments.is_empty() {
-                                    function_arguments = String::from("{}");
-                                }
-                                let arguments: Value = function_arguments.parse().with_context(|| {
-                                    format!("Tool call '{function_name}' have non-JSON arguments '{function_arguments}'")
-                                })?;
-                                handler.tool_call(ToolCall::new(
-                                    function_name.clone(),
-                                    arguments,
-                                    Some(function_id.clone()),
-                                ))?;
-                            }
-                        }
-                        _ => {}
-                    }
+                    handle_bedrock_event(smithy_type, &data, handler, &mut state)?;
                 }
                 ("exception", _) => {
                     let payload = base64_decode(message.payload())?;
@@ -640,4 +662,55 @@ fn gen_signing_key(key: &str, date_stamp: &str, region: &str, service: &str) -> 
     let k_region = hmac_sha256(&k_date, region);
     let k_service = hmac_sha256(&k_region, service);
     hmac_sha256(&k_service, "aws4_request")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::create_abort_signal;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    #[test]
+    fn test_bedrock_streaming_tool_calls_not_duplicated() {
+        let (tx, _rx) = unbounded_channel();
+        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut state = BedrockStreamState::default();
+
+        let events = [
+            (
+                "contentBlockStart",
+                json!({ "start": { "toolUse": { "toolUseId": "call_1", "name": "get_weather" } } }),
+            ),
+            (
+                "contentBlockDelta",
+                json!({ "delta": { "toolUse": { "input": "{\"city\":\"Seoul\"}" } } }),
+            ),
+            ("contentBlockStop", json!({})),
+            (
+                "contentBlockStart",
+                json!({ "start": { "toolUse": { "toolUseId": "call_2", "name": "get_time" } } }),
+            ),
+            ("contentBlockStop", json!({})),
+            ("contentBlockStart", json!({ "start": {} })),
+            (
+                "contentBlockDelta",
+                json!({ "delta": { "text": "done" } }),
+            ),
+            ("contentBlockStop", json!({})),
+        ];
+
+        for (smithy_type, data) in &events {
+            handle_bedrock_event(smithy_type, data, &mut handler, &mut state).unwrap();
+        }
+
+        let (text, calls) = handler.take();
+        assert_eq!(text, "done");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].name, "get_weather");
+        assert_eq!(calls[0].arguments, json!({ "city": "Seoul" }));
+        assert_eq!(calls[0].id.as_deref(), Some("call_1"));
+        assert_eq!(calls[1].name, "get_time");
+        assert_eq!(calls[1].arguments, json!({}));
+        assert_eq!(calls[1].id.as_deref(), Some("call_2"));
+    }
 }
